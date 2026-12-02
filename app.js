@@ -3758,12 +3758,12 @@
     return out;
   }
   function hfStats() {
-    var total = 0, grad = 0, review = 0, wait = 0;
+    var total = 0, grad = 0, review = 0, fin = 0, wait = 0;
     hfAllWords().forEach(function (x) {
       total++; var s = hfStatOf(x.w).st || 'a';
-      if (s === 'd') grad++; else if (s === 'b' || s === 'c') review++; else wait++;
+      if (s === 'd') grad++; else if (s === 'c') fin++; else if (s === 'b') review++; else wait++;
     });
-    return { total: total, known: grad, grad: grad, review: review, wait: wait, unk: wait, left: wait };
+    return { total: total, known: grad, grad: grad, review: review, fin: fin, wait: wait, unk: wait, left: wait };
   }
   function hfGroupKnown(g) {
     var n = 0;
@@ -3775,10 +3775,18 @@
     HF300.forEach(function (grp) { (grp.words || []).forEach(function (x) { if (hfKey(x.w) === k) g = grp.g; }); });
     return g;
   }
+  function hfGroupCounts(g) {
+    var c = { wait: 0, roll: 0, fin: 0, grad: 0 };
+    hfWordList(g).forEach(function (x) {
+      var s = hfStatOf(x.w).st || 'a';
+      if (s === 'd') c.grad++; else if (s === 'c') c.fin++; else if (s === 'b') c.roll++; else c.wait++;
+    });
+    return c;
+  }
   function hfGroupStage(g) {
-    var ws = hfWordList(g), allD = true;
-    ws.forEach(function (x) { if ((hfStatOf(x.w).st || 'a') !== 'd') allD = false; });
-    if (ws.length && allD) return 4;
+    var ws = hfWordList(g), c = hfGroupCounts(g);
+    if (ws.length && c.grad === ws.length) return 4;
+    if (c.wait + c.roll === 0 && c.fin > 0) return 3;
     return hfGState(g).pass > 0 ? 2 : 1;
   }
   function hfFinalWords() {
@@ -3805,7 +3813,11 @@
   }
   function hfQueueFor(g, mode) {
     var ws = hfWordList(g);
-    var keys = ws.filter(function (x) { return mode === 1 || (hfStatOf(x.w).st || 'a') !== 'd'; }).map(function (x) { return hfKey(x.w); });
+    var keys = ws.filter(function (x) {
+      var s = hfStatOf(x.w).st || 'a';
+      if (mode === 3) return s === 'c';
+      return !(s === 'c' || s === 'd');
+    }).map(function (x) { return hfKey(x.w); });
     return keys;
   }
   function goHfList() {
@@ -3814,11 +3826,17 @@
   function goHfLearn(g, mode) {
     if (!HF300.length) { toast('词库还在加载'); return; }
     g = Math.min(Math.max(parseInt(g, 10) || 1, 1), HF300.length || 6);
-    var auto = hfGroupStage(g) === 2 ? 2 : 1;
+    var stage = hfGroupStage(g);
+    var auto = stage === 2 ? 2 : (stage === 3 ? 3 : 1);
     mode = (mode === 2 || mode === 3) ? mode : auto;
     S.subject = 'vocab'; S.view = 'hflearn'; S.hfG = g; S.hfMode = mode;
     S.hfKeys = hfQueueFor(g, mode);
-    if (!S.hfKeys.length) { toast('本组已全部毕业 🎓'); return goHfList(); }
+    if (mode === 3) S.hfKeys = hfShuffle(S.hfKeys);
+    if (!S.hfKeys.length) {
+      if (stage === 4) { toast('本组已全部毕业 🎓'); return goHfList(); }
+      if (mode !== 3 && hfFinalWords().length) { toast('本组都进 ③ 终极了，转去终极复习'); return goHfFinal(); }
+      toast('本组暂无待背的词'); return goHfList();
+    }
     S.hfIdx = 0; S.revealed = false; S.hfRoundDone = false;
     hfSnapSave(); syncHash(); render();
   }
@@ -3833,12 +3851,15 @@
     var st = hfStats(), cN = hfFinalWords().length;
     var pct = st.total ? Math.round(st.grad / st.total * 100) : 0;
     var cards = HF300.map(function (g) {
-      var ws = g.words || [], k = hfGroupKnown(g.g), stage = hfGroupStage(g.g);
-      var tag = stage === 4 ? '🎓 已毕业' : (stage === 2 ? '② 滚动中' : '① 待背');
-      var sub = stage === 4 ? '50 词已全部毕业' : (stage === 2 ? '连认 3 次进终极' : '点进去过一遍 50 词');
-      return '<button class="gcard" data-act="hflrn" data-g="' + g.g + '" data-m="' + (stage === 2 ? 2 : 1) + '">' +
+      var ws = g.words || [], c = hfGroupCounts(g.g), stage = hfGroupStage(g.g);
+      var tag = stage === 4 ? '🎓 已毕业' : (stage === 3 ? '③ 待终极' : (stage === 2 ? '② 滚动中' : '① 待背'));
+      var sub = stage === 4 ? '50 词已全部毕业'
+        : (stage === 3 ? ('本组 ' + c.fin + ' 词已进 ③，点进去终极复习')
+        : (stage === 2 ? ('还剩 ' + (c.wait + c.roll) + ' 词，连认 3 次就进 ③') : '点进去过一遍 50 词'));
+      var m = stage === 4 ? 1 : (stage === 3 ? 3 : (stage === 2 ? 2 : 1));
+      return '<button class="gcard" data-act="hflrn" data-g="' + g.g + '" data-m="' + m + '">' +
         '<div class="between"><span class="gtag">' + tag + ' · 第 ' + g.g + ' 组</span>' +
-        '<span class="small muted">毕业 ' + k + '/' + ws.length + '</span></div>' +
+        '<span class="small muted">毕业 ' + c.grad + '/' + ws.length + ' · ③ ' + c.fin + '</span></div>' +
         '<div class="gprev small muted">' + ws.slice(0, 3).map(function (x) { return h(x.w); }).join(' · ') + ' …</div>' +
         '<div class="small muted" style="margin-top:4px">' + sub + ' →</div></button>';
     }).join('');
@@ -3849,6 +3870,7 @@
       '<span class="bar lg" style="margin-top:10px"><i style="width:' + pct + '%"></i></span>' +
       '<div class="vstats"><span class="vs ok">已毕业 ' + st.grad + '</span>' +
       '<span class="vs warn">滚动中 ' + st.review + '</span>' +
+      '<span class="vs warn">③待考 ' + st.fin + '</span>' +
       '<span class="vs gray">待背 ' + st.wait + '</span></div></div>' +
       '<div class="card gltip"><span><b>① 待背</b> 整组过一遍 → <b>② 滚动</b> 连续认识 3 次进 ③ → <b>③ 终极</b> 背出毕业，背不出打回。例句里的生词直接点，能查义、发音、进完整学习。</span></div>' +
       (cN ? '<button class="btn block" style="margin-bottom:12px" data-act="hffinal">③ 终极复习 · 乱序考 ' + cN + ' 词 →</button>' : '') +
@@ -3912,23 +3934,28 @@
   }
   function renderHfDone() {
     var q = hfQueue(), mode = S.hfMode || 1, g = S.hfG || 1;
-    var grad = 0, rows = '';
+    var grad = 0, fin = 0, rows = '';
     q.forEach(function (x) {
       var st = hfStatOf(x.w).st || 'a', cls = st === 'd' ? 'ok' : (st === 'c' ? 'warn' : (st === 'b' ? 'warn' : 'err'));
-      var tag = st === 'd' ? '已毕业' : (st === 'c' ? '终极' : (st === 'b' ? '滚动中' : '待复习'));
+      var tag = st === 'd' ? '已毕业' : (st === 'c' ? '③ 待终极' : (st === 'b' ? '滚动中' : '待复习'));
       if (st === 'd') grad++;
+      if (st === 'c') fin++;
       rows += '<div class="wrow"><b class="sayw" data-act="syn-say" data-w="' + h(x.w) + '">' + h(x.w) + '</b>' +
         '<span class="small muted" style="flex:1;text-align:right;margin-right:8px">' + h(String(x.cn || '').slice(0, 22)) + '</span>' +
         '<span class="wdot ' + cls + '">' + tag + '</span></div>';
     });
+    var cN = hfFinalWords().length;
     var title = mode === 3 ? '🏁 终极复习这一轮结束' : ('✅ 第 ' + g + ' 组这一遍过完');
-    var sub = mode === 3 ? ('本轮毕业 ' + grad + ' / ' + q.length + ' 词') : ('本轮已毕业 ' + grad + ' / ' + q.length + ' 词；连续认识 3 次才会进 ③');
+    var sub = mode === 3 ? ('本轮毕业 ' + grad + ' / ' + q.length + ' 词')
+      : ('本轮已毕业 ' + grad + ' 词，新进 ③ 终极 ' + fin + ' 词（本轮共 ' + q.length + ' 词）');
     appEl.innerHTML = '<div class="topbar"><button class="iconbtn" data-act="vhf">‹</button><span class="grow">' + title + '</span></div>' +
       '<div class="card"><div class="score"><div class="verdict">' + title + '</div>' +
       '<div class="small muted">' + sub + '</div></div></div>' +
       '<div class="card"><div class="block-title">本轮单词</div>' + rows + '</div>' +
       '<div style="height:90px"></div>' +
-      '<div style="position:fixed;bottom:0;left:0;right:0;background:#fff;padding:12px 16px;border-top:1px solid #e9edf7;z-index:99;box-shadow:0 -2px 10px rgba(0,0,0,.06)"><div class="row" style="gap:10px">' +
+      '<div style="position:fixed;bottom:0;left:0;right:0;background:#fff;padding:12px 16px;border-top:1px solid #e9edf7;z-index:99;box-shadow:0 -2px 10px rgba(0,0,0,.06)">' +
+      (mode !== 3 && cN ? '<button class="btn block" style="margin-bottom:10px" data-act="hffinal">③ 终极复习 · 乱序考 ' + cN + ' 词 →</button>' : '') +
+      '<div class="row" style="gap:10px">' +
       '<button class="btn ghost grow" data-act="vhf">📋 返回列表</button>' +
       (mode === 3 ? '<button class="btn grow" data-act="hffinal">再来一轮</button>'
         : '<button class="btn ghost grow" data-act="hfagain" data-g="' + g + '">再滚一遍</button>' +
@@ -6246,7 +6273,8 @@
         } else if (parts[2]) {
           var hg = parseInt(parts[2], 10);
           S.hfG = (hg >= 1 && hg <= (HF300.length || 6)) ? hg : 1;
-          S.hfMode = (hfGroupStage(S.hfG) === 2) ? 2 : 1;
+          var hst = hfGroupStage(S.hfG);
+          S.hfMode = hst === 2 ? 2 : (hst === 3 ? 3 : 1);
           S.revealed = false;
           var hs = hfSnapLoad();
           S.hfKeys = (hs && hs.mode === S.hfMode && hs.g === S.hfG && hs.keys && hs.keys.length) ? hs.keys : hfQueueFor(S.hfG, S.hfMode);
@@ -7176,7 +7204,7 @@
     if (act === 'hflrn') return goHfLearn(t.getAttribute('data-g'), parseInt(t.getAttribute('data-m'), 10) || 1);
     if (act === 'hfreveal') { S.revealed = true; renderHfLearn(); return; }
     if (act === 'hfagain') return goHfLearn(t.getAttribute('data-g'), 2);
-    if (act === 'hfnext') return goHfLearn(t.getAttribute('data-g'), 1);
+    if (act === 'hfnext') return goHfLearn((parseInt(t.getAttribute('data-g'), 10) || 1) + 1, 1);
     if (act === 'hffinal') return goHfFinal();
     if (act === 'vsyn') { S.synQ = ''; S.synPage = 1; S.subject = 'vocab'; S.view = 'syn'; syncHash(); render(); return; }
     if (act === 'vblk') return goBlkList();
