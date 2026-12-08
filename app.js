@@ -3847,6 +3847,20 @@
     S.hfKeys = hfShuffle(ws.map(function (x) { return hfKey(x.w); })); S.hfIdx = 0; S.revealed = false; S.hfRoundDone = false;
     hfSnapSave(); syncHash(); render();
   }
+  function hfResetAll() {
+    var st = hfStats(), anyPass = false;
+    Object.keys(hfState.g || {}).forEach(function (k) { if ((hfState.g[k] || {}).pass) anyPass = true; });
+    if (!st.grad && !st.review && !st.fin && !anyPass) { toast('现在就是全空，直接从第 1 组开始背就行'); return goHfList(); }
+    if (!window.confirm('把「四级高频 300」全部重置？\n\n当前进度：已毕业 ' + st.grad + ' · 滚动中 ' + st.review + ' · ③ 待考 ' + st.fin + ' · 待背 ' + st.wait +
+      '\n\n重置后这些进度和「每组滚过几遍」全部清零，从第 1 组 ① 待背重新开始。\n只影响这一块，2000 词、错词本、词库都不动。')) return;
+    hfState = { w: {}, g: {} };
+    try { localStorage.removeItem(lsKey('kg_hf300_v2')); } catch (e) {}
+    hfSave();
+    try { sessionStorage.removeItem('kg_hf_snap'); } catch (e) {}
+    S.hfG = null; S.hfMode = null; S.hfKeys = null; S.hfIdx = 0; S.hfRoundDone = false; S.revealed = false;
+    renderHf();
+    toast('已全部重置，从第 1 组重新开始 ✅');
+  }
   function renderHf() {
     var st = hfStats(), cN = hfFinalWords().length;
     var pct = st.total ? Math.round(st.grad / st.total * 100) : 0;
@@ -3874,7 +3888,10 @@
       '<span class="vs gray">待背 ' + st.wait + '</span></div></div>' +
       '<div class="card gltip"><span><b>① 待背</b> 整组过一遍 → <b>② 滚动</b> 连续认识 3 次进 ③ → <b>③ 终极</b> 背出毕业，背不出打回。例句里的生词直接点，能查义、发音、进完整学习。</span></div>' +
       (cN ? '<button class="btn block" style="margin-bottom:12px" data-act="hffinal">③ 终极复习 · 乱序考 ' + cN + ' 词 →</button>' : '') +
-      '<div class="wkhead"><span>6 组 · 每组 50 词</span><span class="small muted">点一组开始</span></div>' + cards;
+      '<div class="wkhead"><span>6 组 · 每组 50 词</span><span class="small muted">点一组开始</span></div>' + cards +
+      '<div class="card small muted" style="margin-top:14px">' +
+      '<button class="btn ghost ghost-danger block" data-act="hfreset">↺ 重置这 300 词（从头再背）</button>' +
+      '<div style="margin-top:8px">只清这一块的记录：已毕业、滚动中、③ 待考、每组滚过几遍全部归零，重新从第 1 组 ① 待背开始。词库和其他模块都不动。</div></div>';
     dropFooter();
   }
   function hfRelRow(k, cls, arr, mainWord) {
@@ -7206,6 +7223,7 @@
     if (act === 'hfagain') return goHfLearn(t.getAttribute('data-g'), 2);
     if (act === 'hfnext') return goHfLearn((parseInt(t.getAttribute('data-g'), 10) || 1) + 1, 1);
     if (act === 'hffinal') return goHfFinal();
+    if (act === 'hfreset') return hfResetAll();
     if (act === 'vsyn') { S.synQ = ''; S.synPage = 1; S.subject = 'vocab'; S.view = 'syn'; syncHash(); render(); return; }
     if (act === 'vblk') return goBlkList();
     if (act === 'blklrn') return goBlkLearn(t.getAttribute('data-b'));
